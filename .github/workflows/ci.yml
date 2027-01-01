@@ -26,68 +26,46 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Scaffold Android project
-        run: flutter create --project-name control_vehicular --platforms=android .
-
-      - name: Configure AndroidManifest permissions and orientation
+      - name: Scaffold Android project and fix Dart import
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          python3 - <<'EOF'
-          from pathlib import Path
-          import re
+          flutter create --project-name control_vehicular --platforms=android .
+          sed -i "s|package:intl/intl.dart';|package:intl/intl.dart' hide TextDirection;|g" lib/main.dart
 
-          path = Path("android/app/src/main/AndroidManifest.xml")
-          content = path.read_text(encoding="utf-8")
+      - name: Configure BootReceiver and AndroidManifest
+        run: |
+          PKG_DIR="android/app/src/main/kotlin/com/example/control_vehicular"
+          mkdir -p "$PKG_DIR"
+          cat << 'EOF' > "$PKG_DIR/BootReceiver.kt"
+          package com.example.control_vehicular
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
 
-          perms = [
-              '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
-              '<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
-              '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />',
-              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
-              '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />',
-              '<uses-permission android:name="android.permission.WAKE_LOCK" />',
-          ]
-
-          for p in perms:
-              if p not in content:
-                  content = content.replace('<manifest', '<manifest', 1)
-                  content = re.sub(
-                      r'(<application\b)',
-                      '\n'.join(perms) + '\n\n    \\1',
-                      content,
-                      count=1,
-                  )
-                  break
-
-          content = re.sub(
-              r'android:screenOrientation="[^"]*"',
-              'android:screenOrientation="landscape"',
-              content,
-          )
-          if 'android:screenOrientation="landscape"' not in content:
-              content = re.sub(
-                  r'(<activity\b[^>]*android:name="\.MainActivity"[^>]*)>',
-                  r'\1 android:screenOrientation="landscape">',
-                  content,
-                  count=1,
-              )
-
-          path.write_text(content, encoding="utf-8")
+          class BootReceiver : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                  val act = intent.action
+                  if (act == Intent.ACTION_BOOT_COMPLETED || act == "android.intent.action.QUICKBOOT_POWERON") {
+                      val i = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                      i?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      if (i != null) context.startActivity(i)
+                  }
+              }
+          }
           EOF
-          sed -i 's/<manifest /<manifest xmlns:tools="http:\/\/schemas.android.com\/tools" /' "$MANIFEST"
-          grep -q "ACCESS_FINE_LOCATION" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" \/>\n    <application/' "$MANIFEST"
-          grep -q "ACCESS_COARSE_LOCATION" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" \/>\n    <application/' "$MANIFEST"
-          grep -q "ACCESS_BACKGROUND_LOCATION" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" \/>\n    <application/' "$MANIFEST"
-          grep -q "FOREGROUND_SERVICE" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/>\n    <application/' "$MANIFEST"
-          grep -q "FOREGROUND_SERVICE_LOCATION" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" \/>\n    <application/' "$MANIFEST"
-          grep -q "WAKE_LOCK" "$MANIFEST" || sed -i 's/<application/<uses-permission android:name="android.permission.WAKE_LOCK" \/>\n    <application/' "$MANIFEST"
 
-      - name: Configure compileSdk 34 and minSdk 21 in build.gradle
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          PERMS='<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />'
+          RECEIVER='<receiver android:name=".BootReceiver" android:enabled="true" android:exported="true"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.QUICKBOOT_POWERON" /></intent-filter></receiver>\n    </application>'
+          sed -i "s|<application|${PERMS}\n    <application|g" "$MANIFEST"
+          sed -i "s|</application>|${RECEIVER}|g" "$MANIFEST"
+          sed -i 's/android:name="\.MainActivity"/android:name=".MainActivity" android:screenOrientation="landscape"/g' "$MANIFEST"
+
+      - name: Configure compileSdk 35 and minSdk 21 in build.gradle
         run: |
           GRADLE="android/app/build.gradle"
-          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 34/g' "$GRADLE"
-          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 34/g' "$GRADLE"
-          sed -i 's/compileSdk [0-9]\+/compileSdk 34/g' "$GRADLE"
+          sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 35/g' "$GRADLE"
+          sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g' "$GRADLE"
+          sed -i 's/compileSdk [0-9]\+/compileSdk 35/g' "$GRADLE"
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 21/g' "$GRADLE"
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' "$GRADLE"
           sed -i 's/targetSdk = flutter.targetSdkVersion/targetSdk = 34/g' "$GRADLE"
